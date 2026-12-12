@@ -14,8 +14,12 @@
 const fs = require('fs');
 const path = require('path');
 
+// 어느 폴더에서 돌려도(node my-slides/build.js) 이 파일 옆의 슬라이드를 읽는다.
+const ROOT = __dirname;
 const SLIDES = 'slides';
 const CONFIG = 'deck.config.json';
+const OUT = 'index.html';
+const at = name => path.join(ROOT, name);
 
 function loadConfig() {
   const fallback = {
@@ -25,39 +29,96 @@ function loadConfig() {
     date: '',
     footer: '',
   };
-  if (!fs.existsSync(CONFIG)) return fallback;
+  if (!fs.existsSync(at(CONFIG))) {
+    console.warn(`${CONFIG} 파일이 없어 기본값으로 만듭니다.`);
+    return fallback;
+  }
+  let data;
   try {
-    return { ...fallback, ...JSON.parse(fs.readFileSync(CONFIG, 'utf8')) };
+    // 메모장으로 저장하면 앞에 BOM 이 붙는다. 떼고 읽는다.
+    data = JSON.parse(fs.readFileSync(at(CONFIG), 'utf8').replace(/^﻿/, ''));
   } catch (e) {
     console.error(`${CONFIG} 를 읽지 못했습니다 — 쉼표나 따옴표를 확인해 주세요.`);
     console.error(`  ${e.message}`);
     process.exit(1);
   }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    console.error(`${CONFIG} 내용은 { "title": "발표 제목" } 처럼 중괄호로 감싸야 합니다.`);
+    process.exit(1);
+  }
+  // 값이 비었거나(null) 글자가 아니면 기본값을 쓰고, 숫자는 글자로 바꾼다.
+  const cfg = { ...fallback };
+  for (const key of Object.keys(fallback)) {
+    const v = data[key];
+    if (typeof v === 'string') cfg[key] = v;
+    else if (typeof v === 'number' || typeof v === 'boolean') cfg[key] = String(v);
+    else if (v !== undefined && v !== null) console.warn(`  ${CONFIG} 의 "${key}" 값은 글자로 적어 주세요. 기본값을 씁니다.`);
+  }
+  if (!cfg.title.trim()) cfg.title = fallback.title;
+  return cfg;
 }
 
 // 슬라이드 파일에서 제목을 찾는다: <h1> → <title> → 파일명 순
+// 주석·스크립트·스타일 안의 <h1> 은 화면에 안 보이므로 먼저 걷어 낸다.
 function titleOf(file, html) {
-  const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-  if (h1) return clean(h1[1]);
-  const t = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  if (t) return clean(t[1]);
-  return file.replace(/\.html?$/i, '').replace(/^\d+[-_.\s]*/, '');
+  const body = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '');
+  for (const re of [/<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i, /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i]) {
+    const m = body.match(re);
+    const t = m && clean(m[1]);
+    if (t) return t;
+  }
+  const name = file.replace(/\.html?$/i, '');
+  return name.replace(/^\d+[-_.\s]*/, '') || name;
 }
 function clean(s) {
-  return s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return decode(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+// Q&amp;A 가 목차에 그대로 찍히지 않도록 HTML 엔티티를 글자로 되돌린다.
+function decode(s) {
+  const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (m, e) => {
+    const k = e.toLowerCase();
+    if (k[0] !== '#') return named[k];
+    const cp = k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+    return cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : m;
+  });
 }
 function esc(s) {
   return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
 
+function isDir(p) {
+  try { return fs.statSync(p).isDirectory(); } catch (_) { return false; }
+}
+
+// 슬라이드로 쓸 파일만 고른다. 숨김 파일(.)과 오피스 임시 파일(~$)은 건너뛴다.
+function collect() {
+  const files = [];
+  for (const f of fs.readdirSync(at(SLIDES))) {
+    if (!/\.html?$/i.test(f)) continue;
+    if (f.startsWith('.') || f.startsWith('~$')) {
+      console.log(`  건너뜀: ${f} (숨김·임시 파일)`);
+      continue;
+    }
+    let ok = false;
+    try { ok = fs.statSync(path.join(at(SLIDES), f)).isFile(); } catch (_) { /* 깨진 바로가기 */ }
+    if (!ok) {
+      console.log(`  건너뜀: ${f} (파일이 아님)`);
+      continue;
+    }
+    files.push(f);
+  }
+  return files.sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
+}
+
 function main() {
-  if (!fs.existsSync(SLIDES)) {
+  if (!isDir(at(SLIDES))) {
     console.error(`${SLIDES}/ 폴더가 없습니다. 만들고 슬라이드 HTML 을 넣어 주세요.`);
     process.exit(1);
   }
-  const files = fs.readdirSync(SLIDES)
-    .filter(f => /\.html?$/i.test(f))
-    .sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
+  const files = collect();
 
   if (!files.length) {
     console.error(`${SLIDES}/ 에 슬라이드가 없습니다. 01-표지.html 처럼 번호를 붙여 넣어 주세요.`);
@@ -65,20 +126,25 @@ function main() {
   }
 
   const cfg = loadConfig();
-  const deck = files.map(f => ({
-    file: f,
-    title: titleOf(f, fs.readFileSync(path.join(SLIDES, f), 'utf8')),
-  }));
+  const deck = files.map(f => {
+    let html = '';
+    try { html = fs.readFileSync(path.join(at(SLIDES), f), 'utf8'); } catch (e) {
+      console.warn(`  ${f} 파일을 읽지 못해 파일 이름을 제목으로 씁니다. (${e.code || e.message})`);
+    }
+    return { file: f, title: titleOf(f, html) };
+  });
 
-  fs.writeFileSync('index.html', render(cfg, deck), 'utf8');
+  fs.writeFileSync(at(OUT), render(cfg, deck), 'utf8');
 
   console.log(`슬라이드 ${deck.length}장으로 발표 웹앱을 만들었습니다.`);
   deck.forEach((d, i) => console.log(`  ${String(i + 1).padStart(2, '0')}  ${d.title}`));
-  console.log('\nindex.html 을 브라우저로 열어 보세요. 좌우 화살표로 넘깁니다.');
+  console.log(`\n${OUT} 을 브라우저로 열어 보세요. 좌우 화살표로 넘깁니다.`);
 }
 
 function render(cfg, deck) {
-  const slidesJson = JSON.stringify(deck.map(d => ({ f: `${SLIDES}/${d.file}`, t: d.title })));
+  // 파일 이름의 #·%·?·빈칸이 주소를 깨지 않게 인코딩하고, 제목 속 </script> 가 스크립트를 끊지 않게 한다.
+  const slidesJson = JSON.stringify(deck.map(d => ({ f: `${SLIDES}/${encodeURIComponent(d.file)}`, t: d.title })))
+    .replace(/</g, '\\u003c');
   const toc = deck.map((d, i) => `
       <button class="toc-item" data-go="${i}">
         <span class="n">${String(i + 1).padStart(2, '0')}</span>
@@ -208,24 +274,60 @@ function render(cfg, deck) {
 <script src="vendor/qrcode.js"></script>
 <script>
 const SLIDES = ${slidesJson};
-let i = 0;
+let i = -1;
 
 const $ = id => document.getElementById(id);
+const frame = $('slide');
+const isOpen = id => $(id).classList.contains('open');
+
+// 주소 끝의 #3 은 세 번째 슬라이드. 숫자가 아니면 첫 장, 넘치면 끝 장으로 맞춘다.
+function fromHash() {
+  const n = parseInt(location.hash.slice(1), 10);
+  return Number.isFinite(n) ? n - 1 : 0;
+}
+
 function show(n) {
-  i = Math.max(0, Math.min(SLIDES.length - 1, n));
-  $('slide').src = SLIDES[i].f;
-  $('page').textContent = (i + 1) + ' / ' + SLIDES.length;
-  $('cap').textContent = SLIDES[i].t;
-  $('progress').style.width = ((i + 1) / SLIDES.length * 100) + '%';
-  document.querySelectorAll('.toc-item').forEach((el, k) => el.classList.toggle('now', k === i));
-  location.hash = '#' + (i + 1);
+  n = Math.max(0, Math.min(SLIDES.length - 1, Math.floor(Number(n)) || 0));
+  if (n !== i) {
+    i = n;
+    // 방문 기록을 쌓지 않고 슬라이드만 바꾼다. 그래야 '뒤로'가 엉뚱한 곳으로 가지 않는다.
+    const url = new URL(SLIDES[i].f, location.href).href;
+    try { frame.contentWindow.location.replace(url); } catch (_) { frame.src = url; }
+    $('page').textContent = (i + 1) + ' / ' + SLIDES.length;
+    $('cap').textContent = SLIDES[i].t;
+    $('progress').style.width = ((i + 1) / SLIDES.length * 100) + '%';
+    document.querySelectorAll('.toc-item').forEach((el, k) => el.classList.toggle('now', k === i));
+  }
+  const h = '#' + (i + 1);
+  if (location.hash !== h) {
+    try { history.replaceState(null, '', h); } catch (_) { location.replace(h); }
+  }
+}
+
+function toggleToc() {
+  if ($('toc').classList.toggle('open')) {
+    const now = document.querySelector('.toc-item.now');
+    if (now) now.focus();
+  }
 }
 
 $('btn-prev').onclick = () => show(i - 1);
 $('btn-next').onclick = () => show(i + 1);
-$('btn-toc').onclick = () => $('toc').classList.toggle('open');
-$('btn-full').onclick = () => document.fullscreenElement
-  ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+$('btn-toc').onclick = toggleToc;
+
+// 전체화면을 못 쓰는 브라우저(아이폰 등)에서는 버튼을 숨긴다.
+const full = $('btn-full');
+if (!document.fullscreenEnabled) full.hidden = true;
+full.onclick = () => {
+  try {
+    const p = document.fullscreenElement
+      ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    if (p && p.catch) p.catch(() => {});
+  } catch (_) {}
+};
+document.addEventListener('fullscreenchange', () => {
+  full.textContent = document.fullscreenElement ? '창 모드' : '전체화면';
+});
 
 document.querySelectorAll('.toc-item').forEach(el => {
   el.onclick = () => { show(Number(el.dataset.go)); $('toc').classList.remove('open'); };
@@ -248,26 +350,47 @@ $('btn-qr').onclick = () => {
   box.classList.toggle('open');
 };
 
-addEventListener('keydown', e => {
-  if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); show(i + 1); }
-  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); show(i - 1); }
-  else if (e.key === 'Home') show(0);
-  else if (e.key === 'End') show(SLIDES.length - 1);
-  else if (e.key === 'Escape') { $('toc').classList.remove('open'); $('qr').classList.remove('open'); }
-  else if (e.key.toLowerCase() === 't') $('btn-toc').click();
+function onKey(e) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;   // 브라우저 단축키는 건드리지 않는다
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  const k = e.key;
+  if (k === 'Escape') { $('toc').classList.remove('open'); $('qr').classList.remove('open'); return; }
+  // 한글 입력 상태에서도 T 자리 키면 목차가 열린다.
+  if (e.code === 'KeyT' || k === 't' || k === 'T') { if (!isOpen('qr')) toggleToc(); return; }
+  // 목차·QR 이 떠 있으면 뒤의 슬라이드는 그대로 둔다.
+  if (isOpen('toc') || isOpen('qr')) return;
+  if (k === 'ArrowRight' || k === ' ' || k === 'PageDown') { e.preventDefault(); show(i + 1); }
+  else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); show(i - 1); }
+  else if (k === 'Home') { e.preventDefault(); show(0); }
+  else if (k === 'End') { e.preventDefault(); show(SLIDES.length - 1); }
+}
+
+// 휴대폰 스와이프 — 세로로 민 것은 넘기지 않는다.
+let x0 = null, y0 = 0;
+function onTouchStart(e) { x0 = e.changedTouches[0].clientX; y0 = e.changedTouches[0].clientY; }
+function onTouchEnd(e) {
+  if (x0 === null) return;
+  const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+  x0 = null;
+  if (isOpen('toc') || isOpen('qr')) return;
+  if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy)) show(i + (dx < 0 ? 1 : -1));
+}
+
+function listen(target) {
+  target.addEventListener('keydown', onKey);
+  target.addEventListener('touchstart', onTouchStart, { passive: true });
+  target.addEventListener('touchend', onTouchEnd, { passive: true });
+}
+listen(window);
+// 슬라이드를 한 번 누르면 키 입력이 슬라이드 안으로 들어간다. 그 안에서도 똑같이 넘어가게 한다.
+frame.addEventListener('load', () => {
+  try { listen(frame.contentDocument); } catch (_) { /* file:// 처럼 막힌 경우엔 바깥 조작만 쓴다 */ }
 });
 
-// 휴대폰 스와이프
-let x0 = null;
-addEventListener('touchstart', e => { x0 = e.changedTouches[0].clientX; }, { passive: true });
-addEventListener('touchend', e => {
-  if (x0 === null) return;
-  const dx = e.changedTouches[0].clientX - x0;
-  if (Math.abs(dx) > 55) show(i + (dx < 0 ? 1 : -1));
-  x0 = null;
-}, { passive: true });
-
-show(Number(location.hash.slice(1)) - 1 || 0);
+// 주소창에서 #번호를 고치거나 '뒤로'를 누르면 그 슬라이드로 간다.
+addEventListener('hashchange', () => show(fromHash()));
+show(fromHash());
 </script>
 </body>
 </html>
