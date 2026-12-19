@@ -389,6 +389,7 @@ function prefetch(n) {
 
 function show(n) {
   n = Math.max(0, Math.min(SLIDES.length - 1, Math.floor(Number(n)) || 0));
+  cancelDigits();
   if (n !== i) {
     const first = i < 0;
     i = n;
@@ -441,6 +442,7 @@ function setInert(on) {
   });
 }
 function openDlg(id) {
+  cancelDigits();
   if (anyOpen()) closeDlg(true);
   opener = document.activeElement;
   $(id).classList.add('open');
@@ -520,6 +522,7 @@ $('btn-qr').onclick = () => {
 
 // ── 단축키 도움말 ──
 function toggleHelp(on) {
+  cancelDigits();
   const h = $('help');
   h.hidden = on === undefined ? !h.hidden : !on;
   $('btn-help').setAttribute('aria-expanded', String(!h.hidden));
@@ -549,9 +552,11 @@ function wake() {
   document.body.classList.remove('idle');
   clearTimeout(idleTimer);
   if (compact.matches) idleTimer = setTimeout(() => {
-    const a = document.activeElement;
-    if (anyOpen() || !$('help').hidden || (a && a.closest && a.closest('.bar, .foot'))) return wake();
+    if (anyOpen() || !$('help').hidden) return wake();
     document.body.classList.add('idle');
+    // 숨은 바에 포커스가 남지 않게 한다. Tab 으로 다시 들어오면 바가 다시 나온다.
+    const a = document.activeElement;
+    if (a && a.closest && a.closest('.bar, .foot')) a.blur();
   }, 3000);
 }
 addEventListener('mousemove', wake, { passive: true });
@@ -559,10 +564,10 @@ document.addEventListener('focusin', wake);
 wake();
 
 // ── 인쇄: 모든 슬라이드를 A4 가로 한 장씩 ──
-let printing = null;
+let printing = null, printGen = 0;
 function preparePrint() {
   if (printing) return printing;
-  const deck = $('print-deck');
+  const deck = $('print-deck'), gen = ++printGen;
   printing = Promise.all(SLIDES.map(s => new Promise(done => {
     const pg = document.createElement('div'); pg.className = 'pg';
     const f = document.createElement('iframe');
@@ -581,26 +586,36 @@ function preparePrint() {
     setTimeout(done, 4000);
     f.src = s.f;
     pg.appendChild(f); deck.appendChild(pg);
-  }))).then(() => document.body.classList.add('print-ready'));
+  }))).then(() => {
+    // 그사이 인쇄가 끝나 치웠으면, 늦게 끝난 준비가 인쇄 상태를 다시 켜지 않게 한다.
+    if (gen === printGen) document.body.classList.add('print-ready');
+  });
   return printing;
 }
 function clearPrint() {
+  printGen++;
   printing = null;
   document.body.classList.remove('print-ready');
   $('print-deck').textContent = '';
 }
 function printAll() { preparePrint().then(() => setTimeout(() => window.print(), 50)); }
 $('btn-print').onclick = printAll;
-addEventListener('beforeprint', preparePrint);
+// 브라우저 메뉴로 바로 인쇄하면 슬라이드를 불러올 틈이 없어 지금 장만 찍힌다.
 addEventListener('afterprint', clearPrint);
 
 // ── 키보드 ──
 let digits = '', digitTimer = 0;
-function jumpDigits() {
+// 숫자를 치다가 다른 키를 누르거나 창을 열면 치던 번호는 버린다.
+function cancelDigits() {
   clearTimeout(digitTimer);
-  if (digits) show(Number(digits) - 1);
+  if (!digits) return;
   digits = '';
   $('page').textContent = (i + 1) + ' / ' + SLIDES.length;
+}
+function jumpDigits() {
+  const n = digits;
+  cancelDigits();
+  if (n) show(Number(n) - 1);
 }
 // 슬라이드 안의 동영상·입력칸이나 data-keys 를 단 곳에 포커스가 있으면 키를 양보한다.
 const OWN_KEYS = 'input, textarea, select, video, audio, [contenteditable]:not([contenteditable="false"]), [data-keys]';
@@ -611,6 +626,7 @@ function onKey(e) {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyP' || k === 'p' || k === 'P')) {
     e.preventDefault(); printAll(); return;
   }
+  if (!/^([0-9]|Enter|Backspace|Shift|Control|Alt|Meta|CapsLock)$/.test(k)) cancelDigits();
   if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
   const t = e.target;
   if (t && (t.isContentEditable || (t.closest && t.closest(OWN_KEYS)))) return;
@@ -644,6 +660,12 @@ function onKey(e) {
     return;
   }
   if (k === 'Enter' && digits) { e.preventDefault(); jumpDigits(); return; }
+  if (k === 'Backspace' && digits) {
+    e.preventDefault();
+    digits = digits.slice(0, -1);
+    if (digits) $('page').textContent = digits + ' 번으로…'; else cancelDigits();
+    return;
+  }
   if (k === 'ArrowRight' || k === ' ' || k === 'PageDown') { e.preventDefault(); show(i + 1); }
   else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); show(i - 1); }
   else if (k === 'Home') { e.preventDefault(); show(0); }
