@@ -36,7 +36,7 @@ function loadConfig() {
   let data;
   try {
     // 메모장으로 저장하면 앞에 BOM 이 붙는다. 떼고 읽는다.
-    data = JSON.parse(fs.readFileSync(at(CONFIG), 'utf8').replace(/^﻿/, ''));
+    data = JSON.parse(fs.readFileSync(at(CONFIG), 'utf8').replace(/^\uFEFF/, ''));
   } catch (e) {
     console.error(`${CONFIG} 를 읽지 못했습니다 — 쉼표나 따옴표를 확인해 주세요.`);
     console.error(`  ${e.message}`);
@@ -155,84 +155,145 @@ function render(cfg, deck) {
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${esc(cfg.title)}</title>
 <meta name="description" content="${esc(cfg.subtitle || cfg.title)}">
 <style>
-  :root { --bg:#1E1B2E; --panel:#2A2640; --ink:#F4F2F8; --ink-2:#B8B2CC; --ink-3:#7C74A8;
-          --purple:#6256A2; --magenta:#E75297; --line:rgba(255,255,255,.08); }
+  :root { --bg:#1E1B2E; --panel:#2A2640; --ink:#F4F2F8; --ink-2:#B8B2CC; --ink-3:#9D96C4;
+          --purple:#6256A2; --magenta:#E75297; --line:rgba(255,255,255,.12);
+          --vh:100vh; --top:56px; --bot:56px; --pad:14px;
+          --font:'Pretendard',-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',
+                 '맑은 고딕','Noto Sans KR','Noto Sans CJK KR',system-ui,sans-serif; }
+  /* 휴대폰 주소창이 들어가고 나와도 화면 높이를 정확히 잡는다 */
+  @supports (height:100dvh) { :root { --vh:100dvh; } }
   * { box-sizing:border-box; margin:0; padding:0; }
-  html, body { height:100%; }
-  body { background:var(--bg); color:var(--ink-2); overflow:hidden;
-         font-family:'Pretendard','Malgun Gothic','Apple SD Gothic Neo',sans-serif;
-         word-break:keep-all; }
+  html, body { height:var(--vh); }
+  body { background:var(--bg); color:var(--ink-2); overflow:hidden; font-family:var(--font);
+         word-break:keep-all; -webkit-text-size-adjust:100%; }
+  [hidden] { display:none !important; }
+  :focus-visible { outline:2px solid var(--magenta); outline-offset:2px; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+
+  /* 버튼 — 손가락으로 누르기 쉽게 44px 이상 */
+  .btn { display:inline-flex; align-items:center; justify-content:center; min-width:44px; height:44px;
+         padding:0 12px; background:transparent; border:1px solid var(--line); color:var(--ink-2);
+         border-radius:10px; font:inherit; font-size:13px; cursor:pointer; white-space:nowrap;
+         text-decoration:none; }
+  .btn:hover { background:var(--panel); color:var(--ink); }
 
   /* 상단 바 */
-  .bar { position:fixed; top:0; left:0; right:0; height:52px; z-index:20;
-         background:rgba(30,27,46,.92); backdrop-filter:blur(8px);
+  .bar { position:fixed; top:0; left:0; right:0; height:var(--top); z-index:20;
+         background:rgba(30,27,46,.94); backdrop-filter:blur(8px);
          border-bottom:1px solid var(--line);
-         display:flex; align-items:center; gap:12px; padding:0 14px; }
+         display:flex; align-items:center; gap:8px; padding:0 10px 0 14px; }
   .bar .title { font-size:14px; font-weight:700; color:var(--ink);
                 white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; }
-  .bar .meta { font-size:11.5px; color:var(--ink-3); white-space:nowrap; }
-  .bar button { background:transparent; border:1px solid var(--line); color:var(--ink-2);
-                border-radius:8px; padding:6px 11px; font:inherit; font-size:12px;
-                cursor:pointer; white-space:nowrap; }
-  .bar button:hover { background:var(--panel); color:var(--ink); }
+  .bar .meta { font-size:12px; color:var(--ink-3); white-space:nowrap; margin-right:4px; }
 
   /* 슬라이드 무대 — 16:9 를 화면에 맞춘다 */
-  .stage { position:fixed; inset:52px 0 46px; display:flex;
-           align-items:center; justify-content:center; padding:14px; }
-  .frame { position:relative; width:100%; max-width:calc((100vh - 130px) * 16 / 9);
+  .stage { position:fixed; top:var(--top); bottom:var(--bot); left:0; right:0; display:flex;
+           align-items:center; justify-content:center; padding:var(--pad); }
+  .frame { position:relative; width:100%;
+           max-width:calc((var(--vh) - var(--top) - var(--bot) - 2 * var(--pad)) * 16 / 9);
            aspect-ratio:16/9; background:#fff; border-radius:10px; overflow:hidden;
            box-shadow:0 14px 48px rgba(0,0,0,.45); }
-  .frame iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
+  /* 두 장을 겹쳐 두고, 새 슬라이드가 다 그려진 뒤에 바꿔 보인다. 넘길 때 흰 화면이 번쩍이지 않는다. */
+  .frame iframe { position:absolute; inset:0; width:100%; height:100%; border:0; visibility:hidden; }
+  .frame iframe.on { visibility:visible; }
+
+  /* 휴대폰 세로 안내 */
+  .hint { position:fixed; left:12px; right:12px; bottom:calc(var(--bot) + 12px); z-index:15;
+          display:flex; align-items:center; gap:8px; padding:4px 4px 4px 14px;
+          background:var(--panel); border:1px solid var(--line); border-radius:12px;
+          color:var(--ink); font-size:13.5px; }
+  .hint span { flex:1; }
+  .hint .btn { border:0; font-size:20px; }
 
   /* 하단 바 */
-  .foot { position:fixed; bottom:0; left:0; right:0; height:46px; z-index:20;
-          background:rgba(30,27,46,.92); backdrop-filter:blur(8px);
+  .foot { position:fixed; bottom:0; left:0; right:0; height:var(--bot); z-index:20;
+          background:rgba(30,27,46,.94); backdrop-filter:blur(8px);
           border-top:1px solid var(--line);
-          display:flex; align-items:center; gap:10px; padding:0 14px; }
+          display:flex; align-items:center; gap:8px; padding:0 10px; }
   .foot .nav { display:flex; gap:6px; }
-  .foot .page { font-size:12.5px; color:var(--ink-2); min-width:62px; text-align:center;
-                font-variant-numeric:tabular-nums; }
-  .foot .cap { font-size:12px; color:var(--ink-3); flex:1;
+  .foot .nav .btn { background:var(--panel); color:var(--ink); font-size:20px; padding:0; width:48px; }
+  .foot .nav .btn:hover { background:var(--purple); }
+  .foot .page { font-size:13px; color:var(--ink-2); min-width:64px; text-align:center;
+                font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .foot .cap { font-size:12.5px; color:var(--ink-3); flex:1; min-width:0;
                white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .foot button { background:var(--panel); border:1px solid var(--line); color:var(--ink);
-                 border-radius:8px; width:34px; height:30px; font-size:15px; cursor:pointer; }
-  .foot button:hover { background:var(--purple); }
-  .progress { position:fixed; bottom:46px; left:0; height:2px; background:var(--magenta);
-              z-index:21; transition:width .2s ease; }
+  .progress { position:fixed; bottom:var(--bot); left:0; height:2px; background:var(--magenta);
+              z-index:21; transition:width .2s ease, bottom .25s ease; }
 
-  /* 목차 */
-  .toc { position:fixed; inset:0; z-index:30; background:rgba(20,18,32,.97);
-         padding:70px 20px 24px; overflow:auto; display:none; }
-  .toc.open { display:block; }
-  .toc h2 { color:var(--ink); font-size:17px; margin-bottom:16px; text-align:center; }
+  /* 단축키 한 줄 */
+  .help { position:fixed; left:0; right:0; bottom:calc(var(--bot) + 2px); z-index:19;
+          padding:9px 16px; background:rgba(42,38,64,.97); border-top:1px solid var(--line);
+          color:var(--ink-2); font-size:12.5px; text-align:center; line-height:1.7; }
+  .help kbd { font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line);
+              border-radius:4px; padding:0 5px; }
+
+  /* 목차·QR 창 */
+  .dlg { position:fixed; inset:0; z-index:30; background:rgba(20,18,32,.97); display:none; }
+  .dlg.open { display:block; }
+  .dlg .x { position:absolute; top:6px; right:10px; border:0; font-size:24px; }
+  .toc { padding:20px 20px 24px; overflow:auto; }
+  .toc h2 { color:var(--ink); font-size:17px; line-height:44px; margin-bottom:12px; text-align:center; }
   .toc-grid { max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:7px; }
-  .toc-item { display:flex; align-items:center; gap:14px; width:100%; text-align:left;
+  .toc-item { display:flex; align-items:center; gap:14px; width:100%; min-height:48px; text-align:left;
               background:var(--panel); border:1px solid var(--line); border-radius:10px;
               padding:12px 15px; color:var(--ink-2); font:inherit; cursor:pointer; }
-  .toc-item:hover { border-color:var(--purple); color:var(--ink); }
+  .toc-item:hover, .toc-item:focus { border-color:var(--purple); color:var(--ink); }
   .toc-item.now { border-color:var(--magenta); }
   .toc-item .n { color:var(--ink-3); font-size:12.5px; font-weight:700;
                  font-variant-numeric:tabular-nums; }
-  .toc-item .t { font-size:13.5px; }
+  .toc-item.now .n { color:var(--magenta); }
+  .toc-item .t { font-size:14px; }
+  .toc .tip { max-width:760px; margin:14px auto 0; color:var(--ink-3); font-size:12.5px; text-align:center; }
 
-  /* QR */
-  .qr { position:fixed; inset:0; z-index:40; background:rgba(20,18,32,.97);
-        display:none; align-items:center; justify-content:center; flex-direction:column; gap:16px; }
-  .qr.open { display:flex; }
+  .qr.open { display:flex; align-items:center; justify-content:center; flex-direction:column; gap:16px;
+             padding:20px; }
   .qr .box { background:#fff; padding:18px; border-radius:14px; }
   .qr .box img { display:block; width:232px; height:232px; }
-  .qr p { color:var(--ink-2); font-size:13.5px; text-align:center; }
+  .qr p { color:var(--ink-2); font-size:13.5px; text-align:center; line-height:1.6; }
   .qr code { color:var(--ink-3); font-size:12px; word-break:break-all; max-width:320px;
-             display:block; margin-top:6px; }
+             display:block; margin:6px auto 0; }
+
+  /* 인쇄용 — 평소엔 비어 있다가 인쇄할 때 슬라이드를 모두 채운다 */
+  .print-deck { display:none; }
 
   @media (max-width:640px) {
-    .bar .meta { display:none; }
-    .stage { inset:52px 0 46px; padding:8px; }
-    .foot .cap { display:none; }
+    .bar .meta, .foot .cap, .toc .tip, #btn-help, #btn-print { display:none; }
+    :root { --pad:8px; }
+    .foot { justify-content:space-between; }
+  }
+  /* 휴대폰을 가로로 눕히면 높이가 모자란다. 바를 슬라이드 위에 얹고, 잠시 뒤 숨긴다. */
+  @media (orientation:landscape) and (max-height:500px) {
+    :root { --top:0px; --bot:0px; --pad:4px; }
+    .bar, .foot { height:52px; transition:transform .25s ease, opacity .25s ease; }
+    .progress { bottom:52px; }
+    .help { bottom:54px; }
+    .frame { border-radius:6px; }
+    .bar .meta, #btn-help, #btn-print { display:none; }
+    body.idle .bar { transform:translateY(-100%); opacity:0; }
+    body.idle .foot { transform:translateY(100%); opacity:0; }
+    body.idle .progress { bottom:0; }
+  }
+  @media (prefers-reduced-motion:reduce) {
+    * { transition:none !important; }
+  }
+
+  @media print {
+    @page { size:A4 landscape; margin:27mm 10mm; }
+    html, body { height:auto; overflow:visible; background:#fff; }
+    .bar, .foot, .progress, .help, .hint, .dlg { display:none !important; }
+    .stage { position:static; padding:0; display:block; }
+    .frame { max-width:none; width:277mm; height:155.8mm; aspect-ratio:auto;
+             box-shadow:none; border-radius:0; }
+    body.print-ready .stage { display:none; }
+    body.print-ready .print-deck { display:block; }
+    .print-deck .pg { position:relative; width:277mm; height:155.8mm; overflow:hidden;
+                      break-after:page; page-break-after:always; }
+    .print-deck .pg:last-child { break-after:auto; page-break-after:auto; }
+    .print-deck iframe { width:100%; height:100%; border:0; display:block; }
   }
 </style>
 </head>
@@ -241,35 +302,56 @@ function render(cfg, deck) {
 <div class="bar">
   <span class="title">${esc(cfg.title)}</span>
   <span class="meta">${esc([cfg.speaker, cfg.date].filter(Boolean).join(' · '))}</span>
-  <button id="btn-toc">목차</button>
-  <button id="btn-qr">QR</button>
-  <button id="btn-full">전체화면</button>
+  <button class="btn" id="btn-toc" aria-haspopup="dialog" aria-controls="toc">목차</button>
+  <button class="btn" id="btn-qr" aria-haspopup="dialog" aria-controls="qr">QR</button>
+  <button class="btn" id="btn-print">인쇄</button>
+  <button class="btn" id="btn-full">전체화면</button>
 </div>
 
 <div class="stage">
-  <div class="frame"><iframe id="slide" title="슬라이드"></iframe></div>
+  <div class="frame">
+    <iframe id="slide" class="on" title="슬라이드"></iframe>
+    <iframe id="slide-b" title="" aria-hidden="true" tabindex="-1"></iframe>
+  </div>
+</div>
+
+<div class="hint" id="hint" hidden>
+  <span>가로로 돌리면 크게 보입니다</span>
+  <button class="btn" id="hint-x" aria-label="안내 닫기">×</button>
+</div>
+
+<div class="help" id="help" hidden>
+  <kbd>→</kbd> <kbd>Space</kbd> 다음 · <kbd>←</kbd> 이전 · <kbd>Home</kbd> <kbd>End</kbd> 처음·끝 ·
+  숫자 + <kbd>Enter</kbd> 그 장으로 · <kbd>T</kbd> 목차 · <kbd>F</kbd> 전체화면 · <kbd>?</kbd> 이 도움말 · <kbd>Esc</kbd> 닫기
 </div>
 
 <div class="progress" id="progress"></div>
 <div class="foot">
   <div class="nav">
-    <button id="btn-prev" aria-label="이전">‹</button>
-    <button id="btn-next" aria-label="다음">›</button>
+    <button class="btn" id="btn-prev" aria-label="이전 슬라이드">‹</button>
+    <button class="btn" id="btn-next" aria-label="다음 슬라이드">›</button>
   </div>
-  <span class="page" id="page">1 / ${deck.length}</span>
+  <span class="page" id="page" aria-live="polite" aria-atomic="true">1 / ${deck.length}</span>
   <span class="cap" id="cap"></span>
+  <a class="btn" id="btn-open" target="_blank" rel="noopener">슬라이드만 열기</a>
+  <button class="btn" id="btn-help" aria-label="단축키 도움말" aria-expanded="false" aria-controls="help">?</button>
 </div>
 
-<div class="toc" id="toc">
-  <h2>목차</h2>
+<div class="dlg toc" id="toc" role="dialog" aria-modal="true" aria-labelledby="toc-h">
+  <button class="btn x" data-close aria-label="목차 닫기">×</button>
+  <h2 id="toc-h">목차</h2>
   <div class="toc-grid">${toc}
   </div>
+  <p class="tip">↑ ↓ 로 고르고 Enter 로 엽니다</p>
 </div>
 
-<div class="qr" id="qr">
-  <div class="box"><img id="qr-img" alt="이 발표자료 주소 QR"></div>
-  <p>휴대폰으로 찍으면 같은 자료가 열립니다<code id="qr-url"></code></p>
+<div class="dlg qr" id="qr" role="dialog" aria-modal="true" aria-labelledby="qr-h">
+  <button class="btn x" data-close aria-label="QR 닫기">×</button>
+  <div class="box" id="qr-box"><img id="qr-img" alt="이 발표자료 주소 QR"></div>
+  <p id="qr-h">휴대폰으로 찍으면 같은 자료가 열립니다<code id="qr-url"></code></p>
 </div>
+
+<div class="print-deck" id="print-deck"></div>
 
 <script src="vendor/qrcode.js"></script>
 <script>
@@ -277,8 +359,12 @@ const SLIDES = ${slidesJson};
 let i = -1;
 
 const $ = id => document.getElementById(id);
-const frame = $('slide');
+const frames = [$('slide'), $('slide-b')];
+let frame = frames[0];   // 지금 보이는 슬라이드
+let pending = null;      // 다 그려지면 바꿔 보일 슬라이드
 const isOpen = id => $(id).classList.contains('open');
+const anyOpen = () => isOpen('toc') || isOpen('qr');
+const LOCAL = location.protocol === 'file:';
 
 // 주소 끝의 #3 은 세 번째 슬라이드. 숫자가 아니면 첫 장, 넘치면 끝 장으로 맞춘다.
 function fromHash() {
@@ -286,17 +372,39 @@ function fromHash() {
   return Number.isFinite(n) ? n - 1 : 0;
 }
 
+// 방문 기록을 쌓지 않고 주소만 바꾼다. 그래야 '뒤로'가 엉뚱한 곳으로 가지 않는다.
+function go(fr, url) {
+  try { fr.contentWindow.location.replace(url); } catch (_) { fr.src = url; }
+}
+
+// 다음 장을 미리 받아 둔다. 넘길 때 기다리지 않는다.
+const fetched = new Set();
+function prefetch(n) {
+  if (LOCAL || n < 0 || n >= SLIDES.length || fetched.has(n)) return;
+  fetched.add(n);
+  const l = document.createElement('link');
+  l.rel = 'prefetch'; l.href = SLIDES[n].f;
+  document.head.appendChild(l);
+}
+
 function show(n) {
   n = Math.max(0, Math.min(SLIDES.length - 1, Math.floor(Number(n)) || 0));
   if (n !== i) {
+    const first = i < 0;
     i = n;
-    // 방문 기록을 쌓지 않고 슬라이드만 바꾼다. 그래야 '뒤로'가 엉뚱한 곳으로 가지 않는다.
     const url = new URL(SLIDES[i].f, location.href).href;
-    try { frame.contentWindow.location.replace(url); } catch (_) { frame.src = url; }
+    if (first) go(frame, url);
+    else { pending = frames[0] === frame ? frames[1] : frames[0]; go(pending, url); }
     $('page').textContent = (i + 1) + ' / ' + SLIDES.length;
     $('cap').textContent = SLIDES[i].t;
+    frame.title = SLIDES[i].t + ' (슬라이드 ' + (i + 1) + ' / ' + SLIDES.length + ')';
+    $('btn-open').href = SLIDES[i].f;
     $('progress').style.width = ((i + 1) / SLIDES.length * 100) + '%';
-    document.querySelectorAll('.toc-item').forEach((el, k) => el.classList.toggle('now', k === i));
+    document.querySelectorAll('.toc-item').forEach((el, k) => {
+      el.classList.toggle('now', k === i);
+      if (k === i) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
+    });
+    prefetch(i + 1);
   }
   const h = '#' + (i + 1);
   if (location.hash !== h) {
@@ -304,62 +412,238 @@ function show(n) {
   }
 }
 
-function toggleToc() {
-  if ($('toc').classList.toggle('open')) {
-    const now = document.querySelector('.toc-item.now');
-    if (now) now.focus();
-  }
+// 새 슬라이드가 다 그려지면 앞의 것과 바꾼다.
+function swap(next) {
+  const old = frame, hadFocus = document.activeElement === old;
+  frame = next;
+  next.classList.add('on'); old.classList.remove('on');
+  next.title = old.title; old.title = '';
+  next.removeAttribute('aria-hidden'); next.removeAttribute('tabindex');
+  old.setAttribute('aria-hidden', 'true'); old.setAttribute('tabindex', '-1');
+  // 뒤로 숨은 슬라이드의 동영상·소리는 멈춘다.
+  try { old.contentDocument.querySelectorAll('video, audio').forEach(m => m.pause()); } catch (_) {}
+  if (hadFocus) try { next.contentWindow.focus(); } catch (_) {}
 }
+
+frames.forEach(fr => fr.addEventListener('load', () => {
+  try { if (fr.contentWindow.location.href === 'about:blank') return; } catch (_) {}
+  // 슬라이드를 한 번 누르면 키 입력이 슬라이드 안으로 들어간다. 그 안에서도 똑같이 넘어가게 한다.
+  try { listen(fr.contentDocument); } catch (_) { /* file:// 처럼 막힌 경우엔 바깥 조작만 쓴다 */ }
+  if (fr === pending) { pending = null; swap(fr); }
+}));
+
+// ── 목차·QR 창 ──
+// 열면 창 안에서만 Tab 이 돌고, 닫으면 열었던 버튼으로 돌아간다.
+let opener = null;
+function setInert(on) {
+  document.querySelectorAll('.bar, .stage, .foot, .help, .hint').forEach(el => {
+    if (on) el.setAttribute('inert', ''); else el.removeAttribute('inert');
+  });
+}
+function openDlg(id) {
+  if (anyOpen()) closeDlg(true);
+  opener = document.activeElement;
+  $(id).classList.add('open');
+  setInert(true);
+  const first = id === 'toc' ? document.querySelector('.toc-item.now') : $(id).querySelector('[data-close]');
+  if (first) first.focus();
+}
+function closeDlg(quiet) {
+  if (!anyOpen()) return;
+  $('toc').classList.remove('open'); $('qr').classList.remove('open');
+  setInert(false);
+  let back = opener; opener = null;
+  // 슬라이드 안에서 열었으면 지금 보이는 슬라이드로 돌아간다.
+  if (back && back.tagName === 'IFRAME') back = frame;
+  if (!quiet && back && back !== document.body && document.contains(back)) try { back.focus(); } catch (_) {}
+}
+function focusables(box) {
+  return [...box.querySelectorAll('button, [href], [tabindex]:not([tabindex="-1"])')].filter(el => !el.disabled && el.offsetParent);
+}
+function trapTab(e) {
+  const box = isOpen('toc') ? $('toc') : $('qr');
+  const list = focusables(box);
+  if (!list.length) return;
+  const at = list.indexOf(document.activeElement);
+  e.preventDefault();
+  const k = at < 0 ? 0 : (at + (e.shiftKey ? -1 : 1) + list.length) % list.length;
+  list[k].focus();
+}
+
+function toggleToc() { if (isOpen('toc')) closeDlg(); else openDlg('toc'); }
 
 $('btn-prev').onclick = () => show(i - 1);
 $('btn-next').onclick = () => show(i + 1);
 $('btn-toc').onclick = toggleToc;
+document.querySelectorAll('[data-close]').forEach(el => { el.onclick = e => { e.stopPropagation(); closeDlg(); }; });
 
 // 전체화면을 못 쓰는 브라우저(아이폰 등)에서는 버튼을 숨긴다.
 const full = $('btn-full');
 if (!document.fullscreenEnabled) full.hidden = true;
-full.onclick = () => {
+function toggleFull() {
+  if (!document.fullscreenEnabled) return;
   try {
     const p = document.fullscreenElement
       ? document.exitFullscreen() : document.documentElement.requestFullscreen();
     if (p && p.catch) p.catch(() => {});
   } catch (_) {}
-};
+}
+full.onclick = toggleFull;
 document.addEventListener('fullscreenchange', () => {
   full.textContent = document.fullscreenElement ? '창 모드' : '전체화면';
 });
 
 document.querySelectorAll('.toc-item').forEach(el => {
-  el.onclick = () => { show(Number(el.dataset.go)); $('toc').classList.remove('open'); };
+  el.onclick = () => { show(Number(el.dataset.go)); closeDlg(); };
 });
 
-// 오버레이는 바깥을 눌러도 닫힌다. 안 그러면 화면을 덮은 채로 버튼을 못 누른다.
-$('toc').onclick = e => { if (e.target === $('toc')) $('toc').classList.remove('open'); };
-$('qr').onclick = () => $('qr').classList.remove('open');
+// 창 바깥을 눌러도 닫힌다. 안 그러면 화면을 덮은 채로 버튼을 못 누른다.
+$('toc').onclick = e => { if (e.target === $('toc')) closeDlg(); };
+$('qr').onclick = () => closeDlg();
 
 // QR — 페이지가 스스로 자기 주소를 담는다. 저장소 이름이 바뀌어도 맞는다.
 $('btn-qr').onclick = () => {
-  const box = $('qr');
-  if (!box.classList.contains('open')) {
-    const url = location.href.split('#')[0];
+  if (isOpen('qr')) { closeDlg(); return; }
+  const url = location.href.split('#')[0];
+  if (LOCAL) {
+    // 내 컴퓨터의 파일 주소는 다른 휴대폰에서 열리지 않는다.
+    $('qr-box').hidden = true;
+    $('qr-h').textContent = '지금은 내 컴퓨터의 파일로 열려 있어 다른 휴대폰에서는 열리지 않습니다. 인터넷 주소로 올린 뒤 쓰세요.';
+  } else {
     const q = qrcode(0, 'M');
     q.addData(url); q.make();
     $('qr-img').src = q.createDataURL(6, 8);
     $('qr-url').textContent = url;
   }
-  box.classList.toggle('open');
+  openDlg('qr');
 };
 
+// ── 단축키 도움말 ──
+function toggleHelp(on) {
+  const h = $('help');
+  h.hidden = on === undefined ? !h.hidden : !on;
+  $('btn-help').setAttribute('aria-expanded', String(!h.hidden));
+}
+$('btn-help').onclick = () => toggleHelp();
+
+// ── 휴대폰 세로 안내: 한 번 닫거나 가로로 돌려 보면 다시 띄우지 않는다 ──
+const HINT_KEY = 'slides-rotate-hint';
+const seen = () => { try { return localStorage.getItem(HINT_KEY) === '1'; } catch (_) { return false; } };
+const markSeen = () => { try { localStorage.setItem(HINT_KEY, '1'); } catch (_) {} };
+const portrait = matchMedia('(max-width:640px) and (orientation:portrait)');
+const compact = matchMedia('(orientation:landscape) and (max-height:500px)');
+let hintGone = seen();
+function updateHint() {
+  const h = $('hint');
+  if (!h.hidden && !portrait.matches) { hintGone = true; markSeen(); }
+  h.hidden = hintGone || !portrait.matches;
+}
+$('hint-x').onclick = () => { hintGone = true; markSeen(); updateHint(); };
+portrait.addEventListener('change', updateHint);
+compact.addEventListener('change', () => wake());
+updateHint();
+
+// ── 가로 휴대폰: 바를 잠시 뒤 숨기고, 화면을 건드리면 다시 보인다 ──
+let idleTimer = 0;
+function wake() {
+  document.body.classList.remove('idle');
+  clearTimeout(idleTimer);
+  if (compact.matches) idleTimer = setTimeout(() => {
+    const a = document.activeElement;
+    if (anyOpen() || !$('help').hidden || (a && a.closest && a.closest('.bar, .foot'))) return wake();
+    document.body.classList.add('idle');
+  }, 3000);
+}
+addEventListener('mousemove', wake, { passive: true });
+document.addEventListener('focusin', wake);
+wake();
+
+// ── 인쇄: 모든 슬라이드를 A4 가로 한 장씩 ──
+let printing = null;
+function preparePrint() {
+  if (printing) return printing;
+  const deck = $('print-deck');
+  printing = Promise.all(SLIDES.map(s => new Promise(done => {
+    const pg = document.createElement('div'); pg.className = 'pg';
+    const f = document.createElement('iframe');
+    f.title = s.t; f.tabIndex = -1; f.setAttribute('aria-hidden', 'true');
+    f.addEventListener('load', () => {
+      try {
+        const d = f.contentDocument;
+        d.querySelectorAll('video, audio').forEach(m => { m.autoplay = false; m.pause(); });
+        // 배경색까지 찍히게 한다. 인쇄 창의 '배경 그래픽'을 켜지 않아도 된다.
+        const st = d.createElement('style');
+        st.textContent = '*{-webkit-print-color-adjust:exact;print-color-adjust:exact}';
+        d.head.appendChild(st);
+      } catch (_) {}
+      done();
+    }, { once: true });
+    setTimeout(done, 4000);
+    f.src = s.f;
+    pg.appendChild(f); deck.appendChild(pg);
+  }))).then(() => document.body.classList.add('print-ready'));
+  return printing;
+}
+function clearPrint() {
+  printing = null;
+  document.body.classList.remove('print-ready');
+  $('print-deck').textContent = '';
+}
+function printAll() { preparePrint().then(() => setTimeout(() => window.print(), 50)); }
+$('btn-print').onclick = printAll;
+addEventListener('beforeprint', preparePrint);
+addEventListener('afterprint', clearPrint);
+
+// ── 키보드 ──
+let digits = '', digitTimer = 0;
+function jumpDigits() {
+  clearTimeout(digitTimer);
+  if (digits) show(Number(digits) - 1);
+  digits = '';
+  $('page').textContent = (i + 1) + ' / ' + SLIDES.length;
+}
+// 슬라이드 안의 동영상·입력칸이나 data-keys 를 단 곳에 포커스가 있으면 키를 양보한다.
+const OWN_KEYS = 'input, textarea, select, video, audio, [contenteditable]:not([contenteditable="false"]), [data-keys]';
 function onKey(e) {
-  if (e.ctrlKey || e.altKey || e.metaKey) return;   // 브라우저 단축키는 건드리지 않는다
-  const t = e.target;
-  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  wake();
   const k = e.key;
-  if (k === 'Escape') { $('toc').classList.remove('open'); $('qr').classList.remove('open'); return; }
-  // 한글 입력 상태에서도 T 자리 키면 목차가 열린다.
-  if (e.code === 'KeyT' || k === 't' || k === 'T') { if (!isOpen('qr')) toggleToc(); return; }
-  // 목차·QR 이 떠 있으면 뒤의 슬라이드는 그대로 둔다.
-  if (isOpen('toc') || isOpen('qr')) return;
+  // Ctrl+P 는 슬라이드 전체를 인쇄하도록 바꾼다. 나머지 브라우저 단축키는 건드리지 않는다.
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyP' || k === 'p' || k === 'P')) {
+    e.preventDefault(); printAll(); return;
+  }
+  if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+  const t = e.target;
+  if (t && (t.isContentEditable || (t.closest && t.closest(OWN_KEYS)))) return;
+
+  if (anyOpen()) {
+    if (k === 'Escape') { e.preventDefault(); closeDlg(); return; }
+    if (k === 'Tab') { trapTab(e); return; }
+    if ((e.code === 'KeyT' || k === 't' || k === 'T') && isOpen('toc')) { closeDlg(); return; }
+    if (isOpen('toc') && /^(ArrowDown|ArrowUp|Home|End)$/.test(k)) {
+      e.preventDefault();
+      const items = [...document.querySelectorAll('.toc-item')];
+      const at = items.indexOf(document.activeElement);
+      const to = k === 'Home' ? 0 : k === 'End' ? items.length - 1
+        : Math.max(0, Math.min(items.length - 1, at + (k === 'ArrowDown' ? 1 : -1)));
+      items[to].focus();
+    }
+    // 목차·QR 이 떠 있으면 뒤의 슬라이드는 그대로 둔다.
+    return;
+  }
+  if (k === 'Escape') { toggleHelp(false); return; }
+  // 한글 입력 상태에서도 T·F 자리 키면 된다.
+  if (e.code === 'KeyT' || k === 't' || k === 'T') { e.preventDefault(); openDlg('toc'); return; }
+  if (e.code === 'KeyF' || k === 'f' || k === 'F') { e.preventDefault(); toggleFull(); return; }
+  if (k === '?') { e.preventDefault(); toggleHelp(); return; }
+  if (/^[0-9]$/.test(k)) {
+    e.preventDefault();
+    digits = (digits + k).slice(-3);
+    $('page').textContent = digits + ' 번으로…';
+    clearTimeout(digitTimer);
+    digitTimer = setTimeout(jumpDigits, 1200);
+    return;
+  }
+  if (k === 'Enter' && digits) { e.preventDefault(); jumpDigits(); return; }
   if (k === 'ArrowRight' || k === ' ' || k === 'PageDown') { e.preventDefault(); show(i + 1); }
   else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); show(i - 1); }
   else if (k === 'Home') { e.preventDefault(); show(0); }
@@ -368,12 +652,12 @@ function onKey(e) {
 
 // 휴대폰 스와이프 — 세로로 민 것은 넘기지 않는다.
 let x0 = null, y0 = 0;
-function onTouchStart(e) { x0 = e.changedTouches[0].clientX; y0 = e.changedTouches[0].clientY; }
+function onTouchStart(e) { wake(); x0 = e.changedTouches[0].clientX; y0 = e.changedTouches[0].clientY; }
 function onTouchEnd(e) {
   if (x0 === null) return;
   const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
   x0 = null;
-  if (isOpen('toc') || isOpen('qr')) return;
+  if (anyOpen()) return;
   if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy)) show(i + (dx < 0 ? 1 : -1));
 }
 
@@ -383,10 +667,6 @@ function listen(target) {
   target.addEventListener('touchend', onTouchEnd, { passive: true });
 }
 listen(window);
-// 슬라이드를 한 번 누르면 키 입력이 슬라이드 안으로 들어간다. 그 안에서도 똑같이 넘어가게 한다.
-frame.addEventListener('load', () => {
-  try { listen(frame.contentDocument); } catch (_) { /* file:// 처럼 막힌 경우엔 바깥 조작만 쓴다 */ }
-});
 
 // 주소창에서 #번호를 고치거나 '뒤로'를 누르면 그 슬라이드로 간다.
 addEventListener('hashchange', () => show(fromHash()));
